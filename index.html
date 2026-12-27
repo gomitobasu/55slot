@@ -38,6 +38,8 @@ html,body{touch-action:manipulation; -webkit-user-select:none; user-select:none;
 .ld-text{font-family:"M PLUS Rounded 1c",sans-serif; font-size:min(2.4vh, 3.8vw); color:#e8dcff; font-variant-numeric:tabular-nums}
 .ld-start{font-family:"Dela Gothic One","Hiragino Sans",sans-serif; font-size:min(4.6vh, 6.5vw); color:#ffd84a; text-shadow:0 0 2vh #ff8a00; animation:ldblink 1s steps(2) infinite}
 @keyframes ldblink{50%{opacity:.35}}
+.ld-credit{position:absolute; left:0; right:0; bottom:max(10px, env(safe-area-inset-bottom, 0px)); text-align:center; font-family:"M PLUS Rounded 1c",sans-serif; font-size:11px; color:#9a88b8}
+.ld-credit a{color:#c8b8ff}
 .rotate-hint{display:none; position:fixed; left:50%; bottom:max(12px, env(safe-area-inset-bottom, 0px)); transform:translateX(-50%); z-index:250; padding:8px 14px; border-radius:99px;
   background:rgba(20,8,36,.85); color:#fff; font-family:"M PLUS Rounded 1c",sans-serif; font-size:13px; white-space:nowrap; pointer-events:none}
 @media (orientation:portrait) and (pointer:coarse){ .rotate-hint{display:block} }
@@ -351,6 +353,7 @@ body.rainbow .scene{animation:hue .45s linear infinite}
     <div class="ld-text" id="ldText">読み込み中… 0%</div>
     <div class="ld-start" id="ldStart" hidden>タップでスタート</div>
   </div>
+  <div class="ld-credit">BGM：<a href="https://pocket-se.info/" target="_blank" rel="noopener">ポケットサウンド</a>　効果音：<a href="https://soundeffect-lab.info/" target="_blank" rel="noopener">効果音ラボ</a></div>
 </div>
 <div class="rotate-hint" id="rotateHint">横向きにすると大きく遊べます</div>
 <div class="scene" id="scene">
@@ -537,7 +540,7 @@ function showLines(lis, big){
 // Recorded sounds (supplied by the user) live in sounds/; everything else is synthesized.
 const A = {ac:null, master:null, muted:false, noise:null};
 const SND = {};
-const SOUND_NAMES = ['start','kan','atari','hit','vibe','lever','spin','stop','bet','medal','vibe1','se_charge','se_flash','se_boom','se_word1','se_word2','se_word3','se_medal','se_55a','se_55b','se_ribbon','heli_loop','fw1','fw2','cheer'];
+const SOUND_NAMES = ['start','kan','atari','hit','vibe','lever','spin','stop','bet','medal','vibe1','se_charge','se_flash','se_boom','se_word1','se_word2','se_word3','se_medal','se_55a','se_55b','se_ribbon','heli_loop','fw1','fw2','cheer','bgm'];
 function initAudio(){
   if (A.ac) return A.ac;
   const C = window.AudioContext || window.webkitAudioContext; if (!C) return null;
@@ -605,6 +608,22 @@ function spinLevel(moving){ if (spinNode) spinNode.g.gain.setTargetAtTime(.75 * 
 function spinStop(){
   if (!spinNode) return; const n = spinNode; spinNode = null; const t = A.ac.currentTime;
   n.g.gain.cancelScheduledValues(t); n.g.gain.setValueAtTime(n.g.gain.value, t); n.g.gain.linearRampToValueAtTime(0, t + .12); n.src.stop(t + .2);
+}
+// jackpot BGM: starts after the fanfare, loops through the bonus games, fades out when the bonus ends
+let bgmNode = null, bgmTimer = 0;
+function bgmStart(delay = 0){
+  clearTimeout(bgmTimer);
+  bgmTimer = setTimeout(() => {
+    if (bgmNode || !A.ac) return;
+    if (!SND.bgm){ playSong(0); return; }   // fallback: the synthesized birthday song
+    bgmNode = playBuf('bgm', {loop:true, vol:0});
+    const t = A.ac.currentTime; bgmNode.g.gain.setValueAtTime(0, t); bgmNode.g.gain.linearRampToValueAtTime(.5, t + .8);
+  }, delay*1000);
+}
+function bgmStop(fade = 2){
+  clearTimeout(bgmTimer);
+  if (!bgmNode) return; const n = bgmNode; bgmNode = null; const t = A.ac.currentTime;
+  n.g.gain.cancelScheduledValues(t); n.g.gain.setValueAtTime(n.g.gain.value, t); n.g.gain.linearRampToValueAtTime(0, t + fade); n.src.stop(t + fade + .1);
 }
 // medal clinks while paying out
 let medalNode = null;
@@ -1036,7 +1055,7 @@ function startBonus(){
   leds();
 }
 function endBonus(){
-  bonus = null;
+  bonus = null; bgmStop(2.5);
   document.body.classList.remove('fever');
   flash('#ffffff', .6, 500); showLines([]);
   count = 0; leds();
@@ -1204,7 +1223,7 @@ function celebrate(three){
   if (three) window.J3D.party(getName().trim());
   else { for (let i = 0; i < 6; i++) setTimeout(rocket, i*110); coins(50); spawnVehicles(); }
   // the recorded jackpot fanfare plays first; the birthday song follows when it ends
-  playSong(Math.max(0, (A.atariEnd || 0) - now()));   // keeps playing into the bonus games
+  bgmStart(Math.max(0, (A.atariEnd || 0) - now()));   // keeps playing through the bonus games
   party.stops.push(heliLoop());
   clearTimeout(party.auto); party.auto = setTimeout(() => closeParty(true), 10000);   // then straight back to the machine
   medalStart(.5);
