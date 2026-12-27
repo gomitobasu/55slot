@@ -1289,6 +1289,7 @@ addEventListener('keydown', e => {
 let lampTaps = [], pressTimer = 0;
 scene.addEventListener('pointerdown', e => {
   if (!loaderEl.hidden || nameBox.contains(e.target)) return;
+  if (!nameBox.hidden){ toggleName(false); return; }   // a tap outside the name box just closes it
   au();
   const stopB = e.target.closest('.b-stop');
   // the hidden command on a phone: the middle stop button five times in a row
