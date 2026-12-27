@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>HAPPY 55 スロット</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -25,6 +25,22 @@
   color-scheme:dark;
 }
 [hidden]{display:none!important}
+html,body{touch-action:manipulation; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; overscroll-behavior:none}
+/* loading screen */
+.loader{position:fixed; inset:0; z-index:300; display:grid; place-items:center; background:radial-gradient(circle at 50% 45%, #3a0a3a, #0a0410 70%); color:#fff; cursor:pointer}
+.ld-inner{display:grid; justify-items:center; gap:3vh; width:min(80vw, 520px)}
+.ld-55{font-family:"Dela Gothic One","Hiragino Sans",sans-serif; font-size:min(30vh, 34vw); line-height:.9;
+  background:linear-gradient(180deg,#fffbe0 0%,#ffd84a 34%,#e08a12 54%,#fff1a0 74%,#c46d0a 100%); -webkit-background-clip:text; background-clip:text; color:transparent;
+  filter:drop-shadow(0 .6vh 0 #7a0a2a) drop-shadow(0 0 3vh rgba(255,46,126,.7))}
+.ld-sub{font-family:"Orbitron","Courier New",monospace; font-weight:900; letter-spacing:.35em; font-size:min(2.2vh, 3.2vw); color:#43f0ff; text-shadow:0 0 1vh #43f0ff}
+.ld-bar{width:100%; height:1.4vh; min-height:8px; border-radius:99px; background:#2a1240; box-shadow:inset 0 0 0 2px #5a2a78; overflow:hidden}
+.ld-bar i{display:block; height:100%; width:0; border-radius:99px; background:linear-gradient(90deg,#ff2e7e,#ffd84a,#43f0ff); transition:width .2s}
+.ld-text{font-family:"M PLUS Rounded 1c",sans-serif; font-size:min(2.4vh, 3.8vw); color:#e8dcff; font-variant-numeric:tabular-nums}
+.ld-start{font-family:"Dela Gothic One","Hiragino Sans",sans-serif; font-size:min(4.6vh, 6.5vw); color:#ffd84a; text-shadow:0 0 2vh #ff8a00; animation:ldblink 1s steps(2) infinite}
+@keyframes ldblink{50%{opacity:.35}}
+.rotate-hint{display:none; position:fixed; left:50%; bottom:max(12px, env(safe-area-inset-bottom, 0px)); transform:translateX(-50%); z-index:250; padding:8px 14px; border-radius:99px;
+  background:rgba(20,8,36,.85); color:#fff; font-family:"M PLUS Rounded 1c",sans-serif; font-size:13px; white-space:nowrap; pointer-events:none}
+@media (orientation:portrait) and (pointer:coarse){ .rotate-hint{display:block} }
 html,body{height:100%}
 body{margin:0; overflow:hidden; background:var(--bg); color:var(--ink); font-family:var(--f-body)}
 
@@ -327,6 +343,16 @@ body.rainbow .scene{animation:hue .45s linear infinite}
 
 <div class="rays-wrap" aria-hidden="true"><div class="rays"></div></div>
 
+<div class="loader" id="loader">
+  <div class="ld-inner">
+    <div class="ld-55">55</div>
+    <div class="ld-sub">HAPPY BIRTHDAY SLOT</div>
+    <div class="ld-bar"><i id="ldFill"></i></div>
+    <div class="ld-text" id="ldText">読み込み中… 0%</div>
+    <div class="ld-start" id="ldStart" hidden>タップでスタート</div>
+  </div>
+</div>
+<div class="rotate-hint" id="rotateHint">横向きにすると大きく遊べます</div>
 <div class="scene" id="scene">
  <div class="shaker" id="shaker">
   <div class="topbar"></div>
@@ -511,23 +537,29 @@ function showLines(lis, big){
 // Recorded sounds (supplied by the user) live in sounds/; everything else is synthesized.
 const A = {ac:null, master:null, muted:false, noise:null};
 const SND = {};
-function au(){
-  if (!A.ac){
-    const C = window.AudioContext || window.webkitAudioContext; if (!C) return null;
-    A.ac = new C();
-    A.master = A.ac.createGain(); A.master.gain.value = A.muted ? 0 : .7;
-    const comp = A.ac.createDynamicsCompressor(); comp.threshold.value = -12; comp.ratio.value = 4;
-    A.master.connect(comp); comp.connect(A.ac.destination);
-    const buf = A.ac.createBuffer(1, A.ac.sampleRate * 2, A.ac.sampleRate);
-    const d = buf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random()*2 - 1;
-    A.noise = buf;
-    ['start','kan','atari','hit','vibe','lever','spin','stop','bet','medal','vibe1','se_charge','se_flash','se_boom','se_word1','se_word2','se_word3','se_medal','se_55a','se_55b','se_ribbon','heli_loop','fw1','fw2','cheer'].forEach(n => {
-      fetch(`sounds/${n}.mp3`).then(r => r.ok ? r.arrayBuffer() : Promise.reject())
-        .then(b => A.ac.decodeAudioData(b)).then(buf => { SND[n] = buf; }).catch(() => {});
-    });
-  }
-  if (A.ac.state === 'suspended') A.ac.resume();
+const SOUND_NAMES = ['start','kan','atari','hit','vibe','lever','spin','stop','bet','medal','vibe1','se_charge','se_flash','se_boom','se_word1','se_word2','se_word3','se_medal','se_55a','se_55b','se_ribbon','heli_loop','fw1','fw2','cheer'];
+function initAudio(){
+  if (A.ac) return A.ac;
+  const C = window.AudioContext || window.webkitAudioContext; if (!C) return null;
+  A.ac = new C();   // starts suspended until the first tap; decoding works meanwhile
+  A.master = A.ac.createGain(); A.master.gain.value = A.muted ? 0 : .7;
+  const comp = A.ac.createDynamicsCompressor(); comp.threshold.value = -12; comp.ratio.value = 4;
+  A.master.connect(comp); comp.connect(A.ac.destination);
+  const buf = A.ac.createBuffer(1, A.ac.sampleRate * 2, A.ac.sampleRate);
+  const d = buf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random()*2 - 1;
+  A.noise = buf;
   return A.ac;
+}
+function loadSounds(onEach){
+  const ac = initAudio();
+  return Promise.all(SOUND_NAMES.map(n => fetch(`sounds/${n}.mp3`).then(r => r.ok ? r.arrayBuffer() : Promise.reject())
+    .then(b => new Promise((res, rej) => { if (!ac) return rej(); const pr = ac.decodeAudioData(b, res, rej); if (pr && pr.then) pr.then(res, rej); }))
+    .then(buf => { SND[n] = buf; }).catch(() => {}).finally(() => onEach && onEach())));
+}
+function au(){
+  const ac = initAudio(); if (!ac) return null;
+  if (ac.state === 'suspended') ac.resume();
+  return ac;
 }
 function playBuf(name, o = {}){
   const ac = A.ac, buf = SND[name]; if (!ac || !buf) return null;
@@ -878,9 +910,11 @@ const stopBtns = [0,1,2].map(i => $('#bStop' + i));
 let state = 'idle';     // idle | spinning | paying | party
 let game = null, lampLit = false, lampReserved = false, replayNext = false;
 let credits = 50, payShown = 0, count = 0;
+let bonus = null;   // {left}: BIG bonus games running after a jackpot
+const NATURAL_LAMP = 1/200, BIG_PAY = 300, BIG_GAME_PAY = 15;
 const setOn = (id, on) => $('#' + id).classList.toggle('on', !!on);
 function leds(){
-  $('#ledCredit').value = credits; $('#ledPay').value = payShown; $('#ledCount').value = count;
+  $('#ledCredit').value = credits; $('#ledPay').value = payShown; $('#ledCount').value = bonus ? Math.max(0, bonus.left) : count;
   setOn('stStart', state === 'idle'); setOn('stReplay', replayNext); setOn('stInsert', state === 'idle' && !replayNext && credits < 50);
   $('#bBet').classList.toggle('lit', state === 'idle' && !replayNext);
   stopBtns.forEach((b, i) => b.classList.toggle('live', state === 'spinning' && reels[i].state === 'spin'));
@@ -903,7 +937,8 @@ function pull(){
   }
   betLamps(true);
   payShown = 0; count++;
-  game = {bonus:lampLit, role:lampLit ? null : lottery(), line:Math.floor(Math.random()*5), t0:Infinity, stopped:0};
+  game = {bonus:lampLit && !bonus, role:bonus ? 'grape' : (lampLit ? null : lottery()), line:Math.floor(Math.random()*5), t0:Infinity, stopped:0};
+  if (!bonus && !lampLit && !lampReserved && Math.random() < NATURAL_LAMP) lampReserved = true;   // a normal, un-rigged hit now and then
   if (game.role === 'cherry') game.line = 0;
   state = 'spinning'; setOn('stWait', true); leds();
   setTimeout(() => {
@@ -983,7 +1018,7 @@ async function finish(){
   }
   const wins = evalWins(os);
   let pay = 0;
-  for (const w of wins){ if (w.s === 'replay') replayNext = true; else pay += PAY[w.s] || 0; }
+  for (const w of wins){ if (w.s === 'replay') replayNext = true; else pay += (bonus && w.s === 'grape') ? BIG_GAME_PAY : (PAY[w.s] || 0); }
   if (wins.length) showLines([...new Set(wins.map(w => w.li))]);
   if (replayNext && !pay) sfx.replay();
   if (pay){
@@ -991,7 +1026,20 @@ async function finish(){
     for (let k = 0; k < pay; k++){ credits = Math.min(50, credits + 1); payShown++; sfx.tick(); leds(); await sleep(85); }
     medalStop();
   }
+  if (bonus){ bonus.left -= pay; if (bonus.left <= 0) endBonus(); }
   state = 'idle'; leds();
+}
+function startBonus(){
+  bonus = {left:BIG_PAY};
+  document.body.classList.add('fever');
+  flash('#ffd84a', .5, 400);
+  leds();
+}
+function endBonus(){
+  bonus = null;
+  document.body.classList.remove('fever');
+  flash('#ffffff', .6, 500); showLines([]);
+  count = 0; leds();
 }
 
 /* ---------------- 55 lamp ---------------- */
@@ -1005,7 +1053,7 @@ function lightLamp(){
   burst(x, y, 140, {speed:10}); coins(14, x, y);
   ring(x, y); setTimeout(() => ring(x, y, '#43f0ff'), 150); setTimeout(() => ring(x, y, '#ffd84a'), 300);
 }
-function secret(){ au(); if (lampLit || !['idle','spinning','paying'].includes(state)) return; lampReserved = true; }
+function secret(){ au(); if (lampLit || bonus || !['idle','spinning','paying'].includes(state)) return; lampReserved = true; }
 
 /* ---------------- pachinko-style jackpot sequence ---------------- */
 const cutinEl = $('#cutin'), pushEl = $('#push'), oatariEl = $('#oatari');
@@ -1133,7 +1181,7 @@ function reveal(){
 
 /* ---------------- celebration ---------------- */
 const partyEl = $('#party');
-let party = {timers:[], stops:[], t0:0};
+let party = {timers:[], stops:[], t0:0, auto:0};
 const HB_COLORS = ['#ff3b6b','#ffb02e','#ffe14d','#4dff88','#43f0ff','#5b8cff','#c86bff','#ff5fd2'];
 const letters = (w, off) => [...w].map((ch, i) => `<span class="l" style="--i:${i+off};--c:${HB_COLORS[(i+off) % 8]}">${ch}</span>`).join('');
 function getName(){ try { return localStorage.getItem('hb55-name') || ''; } catch { return ''; } }
@@ -1156,7 +1204,9 @@ function celebrate(three){
   if (three) window.J3D.party(getName().trim());
   else { for (let i = 0; i < 6; i++) setTimeout(rocket, i*110); coins(50); spawnVehicles(); }
   // the recorded jackpot fanfare plays first; the birthday song follows when it ends
-  party.stops.push(playSong(Math.max(0, (A.atariEnd || 0) - now())), heliLoop());
+  playSong(Math.max(0, (A.atariEnd || 0) - now()));   // keeps playing into the bonus games
+  party.stops.push(heliLoop());
+  clearTimeout(party.auto); party.auto = setTimeout(() => closeParty(true), 10000);   // then straight back to the machine
   medalStart(.5);
   const T = party.timers;
   if (!three) T.push(setInterval(rocket, RM ? 1200 : 380));
@@ -1171,8 +1221,9 @@ function celebrate(three){
   }, 30);
   T.push(cnt);
 }
-function closeParty(){
-  if (state !== 'party' || partyEl.hidden || performance.now() - party.t0 < 1200) return;
+function closeParty(auto){
+  if (state !== 'party' || partyEl.hidden || (!auto && performance.now() - party.t0 < 1200)) return;
+  clearTimeout(party.auto);
   party.timers.forEach(clearInterval); party.timers = [];
   party.stops.forEach(s => s && s()); party.stops = [];
   medalStop(); clearVehicles();
@@ -1183,7 +1234,7 @@ function closeParty(){
   lampEl.classList.remove('on'); lampLit = false;
   showLines([]); $$('.sym.hit').forEach(s => s.classList.remove('hit'));
   credits = 50; payShown = 0; count = 0;
-  state = 'idle'; leds();
+  state = 'idle'; startBonus();
 }
 
 /* ---------------- main loop ---------------- */
@@ -1212,7 +1263,12 @@ nameInput.addEventListener('input', () => { try { localStorage.setItem('hb55-nam
 function toggleName(open){ nameBox.hidden = !open; if (open) nameInput.focus(); else nameInput.blur(); }
 
 const KEY_STOP = {z:0, x:1, c:2, ArrowLeft:0, ArrowDown:1, ArrowRight:2, '1':0, '2':1, '3':2};
+function primary(){
+  if (state === 'push') pushHit();
+  else if (state === 'party') closeParty(); else if (state === 'idle') pull(); else if (state === 'spinning') stopNext();
+}
 addEventListener('keydown', e => {
+  if (loaderEl && !loaderEl.hidden){ if (e.key === ' ' || e.key === 'Enter'){ e.preventDefault(); startGame(); } return; }
   if (e.target === nameInput){ if (e.key === 'Enter' || e.key === 'Escape'){ e.preventDefault(); toggleName(false); } return; }
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   au();
@@ -1220,8 +1276,7 @@ addEventListener('keydown', e => {
   if (k === '5'){ e.preventDefault(); secret(); return; }
   if (k === ' ' || k === 'Enter' || k === 'ArrowUp'){
     e.preventDefault(); if (e.repeat) return;
-    if (state === 'push') pushHit();
-    else if (state === 'party') closeParty(); else if (state === 'idle') pull(); else if (state === 'spinning') stopNext();
+    primary();
     return;
   }
   if (k === 'Escape'){ closeParty(); return; }
@@ -1229,6 +1284,55 @@ addEventListener('keydown', e => {
   if (k === 'm'){ A.muted = !A.muted; if (A.master) A.master.gain.value = A.muted ? 0 : .7; return; }
   if (k in KEY_STOP){ e.preventDefault(); if (!e.repeat) stopReel(KEY_STOP[k]); }
 });
+
+/* ---------------- touch ---------------- */
+let lampTaps = [], pressTimer = 0;
+scene.addEventListener('pointerdown', e => {
+  if (!loaderEl.hidden || nameBox.contains(e.target)) return;
+  au();
+  const stopB = e.target.closest('.b-stop');
+  // the hidden command on a phone: the middle stop button five times in a row
+  if (stopB && stopB.id === 'bStop1'){ const t = performance.now(); lampTaps = lampTaps.filter(x => t - x < 3000); lampTaps.push(t); if (lampTaps.length >= 5){ lampTaps = []; secret(); } }
+  else lampTaps = [];
+  if (stopB){ stopReel(+stopB.id.slice(-1)); return; }
+  if (e.target.closest('#paytable')){ clearTimeout(pressTimer); pressTimer = setTimeout(() => toggleName(true), 700); return; }
+  primary();
+});
+scene.addEventListener('pointerup', () => clearTimeout(pressTimer));
+scene.addEventListener('pointercancel', () => clearTimeout(pressTimer));
+pushEl.addEventListener('pointerdown', e => { e.preventDefault(); au(); pushHit(); });
+partyEl.addEventListener('pointerdown', () => closeParty());
+$('#rotateHint').addEventListener('pointerdown', e => e.currentTarget.hidden = true);
+document.addEventListener('gesturestart', e => e.preventDefault());
+
+/* ---------------- loading screen ---------------- */
+const loaderEl = $('#loader');
+{
+  const steps = {total:SOUND_NAMES.length + 2, done:0}; let ready = false, threeDone = false;
+  const tick = () => {
+    steps.done = Math.min(steps.total, steps.done + 1);
+    const pct = Math.round(steps.done/steps.total*100);
+    $('#ldFill').style.width = pct + '%';
+    $('#ldText').textContent = `読み込み中… ${pct}%`;
+    if (steps.done >= steps.total && !ready){ ready = true; $('#ldText').textContent = '準備できました'; $('#ldStart').hidden = false; }
+  };
+  loadSounds(tick);
+  Promise.race([Promise.all([document.fonts.ready, document.fonts.load('80px "Dela Gothic One"')]), sleep(8000)]).then(tick, tick);
+  const t0 = performance.now();
+  (function waitThree(){
+    const j = window.J3D;
+    if ((j && !j.loading) || performance.now() - t0 > 30000){ if (!threeDone){ threeDone = true; tick(); } return; }
+    setTimeout(waitThree, 120);
+  })();
+  window.startGame = () => {
+    if (!ready || loaderEl.hidden) return;
+    const ac = au();
+    if (ac){ const b = ac.createBuffer(1, 1, 22050), src = ac.createBufferSource(); src.buffer = b; src.connect(ac.destination); src.start(0); }   // unlocks audio on iOS
+    loaderEl.animate([{opacity:1},{opacity:0}], {duration:300}).onfinish = () => { loaderEl.hidden = true; };
+  };
+  loaderEl.addEventListener('pointerdown', () => window.startGame());
+}
+function startGame(){ window.startGame && window.startGame(); }
 
 leds();
 })();
@@ -1246,8 +1350,9 @@ import {OutputPass} from 'three/addons/postprocessing/OutputPass.js';
 import {Font} from 'three/addons/loaders/FontLoader.js';
 import {TextGeometry} from 'three/addons/geometries/TextGeometry.js';
 
-window.J3D = {ready:false};
+window.J3D = {ready:false, loading:true};
 try {
+const MOBILE = matchMedia('(pointer: coarse)').matches || Math.min(innerWidth, innerHeight) < 600;
 const FONT = new Font({"glyphs":{"5":{"ha":676,"x_min":-3,"x_max":712,"o":"m 667 675 q 698 652 683 675 q 712 590 712 628 l 712 590 q 707 545 712 565 l 707 545 q 654 451 693 481 q 539 421 614 421 l 539 421 q 466 431 501 421 q 382 458 431 440 l 382 458 q 325 478 348 471 q 282 484 302 484 l 282 484 q 237 445 249 484 l 237 445 l 212 354 q 388 387 294 387 l 388 387 q 517 367 457 387 q 613 308 576 347 q 649 213 649 268 l 649 213 q 644 174 649 197 l 644 174 q 539 43 625 92 q 309 -6 452 -6 l 309 -6 q 129 14 198 -6 q 28 66 59 34 q -3 135 -3 97 l -3 135 q 1 164 -3 151 l 1 164 q 39 217 11 198 q 110 235 66 235 l 110 235 q 187 212 159 235 q 214 152 214 189 l 214 152 q 194 87 214 122 l 194 87 q 241 82 222 82 l 241 82 q 329 109 295 82 q 376 181 363 135 l 376 181 q 382 221 382 204 l 382 221 q 361 274 382 255 q 302 292 339 292 l 302 292 q 240 281 275 292 l 240 281 q 170 269 202 269 l 170 269 l 137 269 q 100 302 100 269 l 100 302 q 105 330 100 312 l 105 330 l 173 561 q 213 623 186 606 q 289 640 239 640 l 289 640 q 374 637 327 640 l 374 637 q 427 635 392 636 q 488 634 462 634 l 488 634 q 584 643 551 634 q 642 666 616 652 l 642 666 q 667 675 660 675 l 667 675"},"H":{"ha":834,"x_min":-26,"x_max":918,"o":"m 874 666 q 907 659 895 666 q 918 641 918 652 l 918 641 q 915 628 918 636 l 915 628 q 907 616 912 621 q 897 608 901 610 q 890 603 892 605 l 890 603 q 864 583 874 594 q 847 549 854 572 l 847 549 l 724 118 q 720 93 720 105 l 720 93 q 724 74 720 81 q 734 56 727 67 l 734 56 q 740 49 735 55 q 744 35 744 42 l 744 35 q 742 25 744 33 l 742 25 q 723 6 737 11 q 681 0 709 0 l 681 0 l 446 0 q 414 7 425 0 q 402 26 402 14 l 402 26 q 405 39 402 32 l 405 39 q 416 53 409 47 q 430 62 423 58 l 430 62 q 456 83 446 71 q 473 118 466 94 l 473 118 l 521 285 l 344 285 l 296 118 q 292 93 292 105 l 292 93 q 296 74 292 81 q 306 56 299 67 l 306 56 q 312 49 307 55 q 316 35 316 42 l 316 35 q 314 25 316 33 l 314 25 q 295 6 309 11 q 253 0 281 0 l 253 0 l 18 0 q -14 7 -3 0 q -26 26 -26 14 l -26 26 q -23 39 -26 32 l -23 39 q -12 53 -19 47 q 2 62 -5 58 l 2 62 q 28 83 18 71 q 45 118 38 94 l 45 118 l 168 549 q 172 574 172 562 l 172 574 q 169 593 172 585 q 159 610 165 600 l 159 610 q 152 621 155 615 q 149 632 149 626 l 149 632 q 151 642 149 634 l 151 642 q 169 661 155 655 q 211 666 183 666 l 211 666 l 446 666 q 479 659 467 666 q 490 641 490 652 l 490 641 q 487 628 490 636 l 487 628 q 479 616 484 621 q 469 608 473 610 q 462 603 464 605 l 462 603 q 436 583 446 594 q 419 549 426 572 l 419 549 l 372 385 l 549 385 l 596 549 q 600 574 600 562 l 600 574 q 597 593 600 585 q 587 610 593 600 l 587 610 q 580 621 583 615 q 577 632 577 626 l 577 632 q 579 642 577 634 l 579 642 q 597 661 583 655 q 639 666 611 666 l 639 666 l 874 666"},"A":{"ha":698,"x_min":-41,"x_max":719,"o":"m 709 458 l 611 118 q 607 92 607 105 l 607 92 q 610 74 607 81 q 617 62 613 66 q 621 55 620 57 l 621 55 q 631 35 631 45 l 631 35 q 629 25 631 33 l 629 25 q 612 6 625 11 q 570 0 598 0 l 570 0 l 333 0 q 301 7 312 0 q 289 26 289 14 l 289 26 q 292 39 289 32 l 292 39 q 301 52 295 47 q 316 62 306 56 l 316 62 q 342 82 332 71 q 359 118 352 93 l 359 118 l 385 204 l 229 204 l 202 147 q 185 89 185 110 l 185 89 q 189 70 185 77 q 201 54 193 62 l 201 54 q 211 41 208 46 q 211 26 213 35 l 211 26 q 195 6 207 11 q 155 0 182 0 l 155 0 l 6 0 q -29 9 -17 0 q -41 31 -41 17 l -41 31 q -29 57 -41 47 q 5 77 -18 66 l 5 77 q 53 107 35 92 q 84 147 71 121 l 84 147 l 262 516 q 359 641 303 602 q 505 679 414 679 l 505 679 q 663 638 607 679 q 719 522 719 596 l 719 522 q 709 458 719 491 l 709 458 m 275 304 l 415 304 l 468 480 q 472 505 472 492 l 472 505 q 462 534 472 524 q 432 543 451 543 l 432 543 q 391 529 408 543 q 357 479 374 515 l 357 479 l 275 304"},"P":{"ha":683,"x_min":-25,"x_max":760,"o":"m 539 666 q 703 620 645 666 q 760 498 760 574 l 760 498 q 751 435 760 468 l 751 435 q 641 287 723 335 q 432 239 558 239 l 432 239 l 329 239 l 295 118 q 293 102 293 112 l 293 102 q 300 79 293 88 q 319 58 306 70 l 319 58 q 334 43 330 48 q 338 31 338 38 l 338 31 q 322 7 338 14 q 275 0 306 0 l 275 0 l 24 0 q -15 10 -2 0 q -24 36 -28 19 l -24 36 q -16 51 -22 45 q 0 63 -11 56 l 0 63 q 27 84 17 73 q 43 118 37 95 l 43 118 l 165 549 q 169 574 169 562 l 169 574 q 166 593 169 585 q 156 610 162 600 l 156 610 q 147 631 147 623 l 147 631 q 149 642 147 634 l 149 642 q 167 661 153 655 q 208 666 180 666 l 208 666 l 539 666 m 513 453 q 524 518 524 490 l 524 518 q 470 576 524 576 l 470 576 l 425 576 l 354 329 l 398 329 q 467 356 440 329 q 513 453 493 382 l 513 453"},"Y":{"ha":789,"x_min":128,"x_max":898,"o":"m 798 670 q 870 642 842 670 q 898 569 898 613 l 898 569 q 896 547 898 563 l 896 547 q 859 476 888 499 q 790 453 829 453 l 790 453 q 746 461 764 453 q 712 488 728 469 l 712 488 l 547 273 l 501 118 q 499 102 499 112 l 499 102 q 506 79 499 88 q 526 58 513 69 l 526 58 q 542 41 537 48 q 544 25 547 34 l 544 25 q 525 6 540 11 q 482 0 509 0 l 482 0 l 230 0 q 192 10 204 0 q 183 36 179 19 l 183 36 q 191 51 185 45 q 208 64 196 56 l 208 64 q 233 85 223 73 q 250 118 243 96 l 250 118 l 296 274 l 204 536 q 181 581 194 565 q 149 611 167 596 l 149 611 q 133 625 138 619 q 128 639 128 631 l 128 639 q 139 659 128 651 q 169 666 149 666 l 169 666 l 436 666 q 484 660 471 666 q 498 639 497 654 l 498 639 q 494 624 498 630 q 482 608 490 617 l 482 608 q 469 589 473 596 q 464 570 464 581 l 464 570 q 466 557 464 567 l 466 557 l 512 381 l 639 562 q 717 645 680 620 q 798 670 753 670 l 798 670"},"B":{"ha":761,"x_min":-26,"x_max":789,"o":"m 567 666 q 686 646 635 666 q 763 590 736 625 q 789 508 789 554 l 789 508 q 782 460 789 482 l 782 460 q 615 332 753 359 l 615 332 q 691 286 663 318 q 719 205 719 253 l 719 205 q 711 153 719 183 l 711 153 q 623 38 689 75 q 434 0 556 0 l 434 0 l 18 0 q -14 7 -3 0 q -26 26 -26 14 l -26 26 q -23 39 -26 32 l -23 39 q -10 56 -19 50 q 1 63 -1 62 l 1 63 q 27 84 17 73 q 44 118 37 94 l 44 118 l 166 549 q 170 574 170 562 l 170 574 q 167 593 170 585 q 157 610 163 600 l 157 610 q 148 631 148 623 l 148 631 q 150 642 148 634 l 150 642 q 168 661 154 655 q 209 666 181 666 l 209 666 l 567 666 m 522 483 q 529 524 529 505 l 529 524 q 470 576 529 576 l 470 576 l 425 576 l 372 389 l 416 389 q 483 410 458 389 q 522 483 507 430 l 522 483 m 449 189 q 456 233 456 213 l 456 233 q 394 287 456 287 l 394 287 l 344 287 l 287 90 l 338 90 q 407 112 381 90 q 449 189 433 133 l 449 189"},"I":{"ha":404,"x_min":-26,"x_max":488,"o":"m 444 666 q 477 660 465 666 q 488 641 488 653 l 488 641 q 485 628 488 636 l 485 628 q 477 616 482 621 q 467 608 471 610 q 460 603 462 605 l 460 603 q 434 583 444 594 q 417 549 424 572 l 417 549 l 296 118 q 292 93 292 105 l 292 93 q 296 73 292 81 q 306 56 299 65 l 306 56 q 315 35 315 43 l 315 35 q 313 25 315 33 l 313 25 q 295 6 309 11 q 253 0 281 0 l 253 0 l 18 0 q -14 7 -3 0 q -26 26 -26 14 l -26 26 q -23 39 -26 32 l -23 39 q -10 56 -19 50 q 1 63 -1 62 l 1 63 q 27 84 17 73 q 44 118 37 94 l 44 118 l 166 549 q 170 574 170 562 l 170 574 q 167 593 170 585 q 157 610 163 600 l 157 610 q 148 631 148 623 l 148 631 q 150 642 148 634 l 150 642 q 168 661 154 655 q 209 666 181 666 l 209 666 l 444 666"},"R":{"ha":759,"x_min":-25,"x_max":770,"o":"m 764 463 q 704 373 748 405 q 593 332 660 340 l 593 332 q 665 304 641 328 q 689 241 689 280 l 689 241 q 684 204 689 226 l 684 204 l 673 155 q 671 141 671 145 l 671 141 q 677 122 671 128 q 694 115 683 115 l 694 115 q 725 109 715 115 q 731 87 734 103 l 731 87 q 707 42 727 64 q 651 6 687 20 q 562 -9 614 -9 l 562 -9 q 457 21 496 -9 q 418 105 418 50 l 418 105 q 424 150 418 126 l 424 150 l 440 214 q 444 241 444 227 l 444 241 q 429 274 444 264 q 379 284 413 284 l 379 284 l 341 284 l 295 118 q 293 103 293 112 l 293 103 q 300 79 293 89 q 319 58 307 69 l 319 58 q 333 45 328 51 q 338 31 338 38 l 338 31 q 322 7 338 14 q 275 0 306 0 l 275 0 l 24 0 q -15 10 -2 0 q -24 36 -28 19 l -24 36 q -16 51 -22 45 q 0 63 -11 56 l 0 63 q 27 84 17 73 q 43 118 37 95 l 43 118 l 165 549 q 169 574 169 562 l 169 574 q 166 593 169 585 q 156 610 162 600 l 156 610 q 147 631 147 623 l 147 631 q 149 642 147 634 l 149 642 q 167 661 153 655 q 208 666 180 666 l 208 666 l 543 666 q 664 645 612 666 q 743 588 715 624 q 770 505 770 551 l 770 505 q 764 463 770 484 l 764 463 m 508 473 q 513 508 513 496 l 513 508 q 455 561 513 561 l 455 561 l 413 561 l 369 384 l 411 384 q 473 403 450 384 q 508 473 495 422 l 508 473"},"T":{"ha":759,"x_min":90,"x_max":856,"o":"m 801 666 q 856 621 856 666 l 856 621 q 850 586 856 607 l 850 586 l 826 505 q 799 453 815 468 q 753 438 783 438 l 753 438 q 715 451 728 438 q 689 492 701 464 l 689 492 l 672 533 q 655 559 664 552 q 627 566 646 566 l 627 566 l 604 566 l 477 119 q 474 96 474 106 l 474 96 q 478 76 474 84 q 488 59 481 68 l 488 59 q 497 36 497 45 l 497 36 q 495 26 497 34 l 495 26 q 476 7 490 13 q 434 1 461 1 l 434 1 l 199 1 q 167 8 178 1 q 155 28 155 15 l 155 28 q 158 40 155 34 l 158 40 q 168 54 162 49 q 184 65 173 58 l 184 65 q 209 85 199 74 q 226 119 219 96 l 226 119 l 352 566 l 329 566 q 293 559 307 566 q 263 533 279 552 l 263 533 l 230 492 q 186 452 207 465 q 139 438 164 438 l 139 438 q 103 450 116 438 q 90 483 90 462 l 90 483 q 93 505 90 493 l 93 505 l 119 596 q 137 639 127 624 q 166 660 147 653 q 218 666 184 666 l 218 666 l 801 666"},"D":{"ha":772,"x_min":-26,"x_max":781,"o":"m 479 666 q 705 609 629 666 q 781 440 781 551 l 781 440 q 761 313 781 385 l 761 313 q 672 129 728 197 q 525 30 616 61 q 290 0 433 -1 l 290 0 l 18 1 q -14 8 -3 1 q -26 27 -26 15 l -26 27 q -23 40 -26 33 l -23 40 q -14 53 -20 49 q 2 64 -9 57 l 2 64 q 28 84 18 73 q 44 119 37 95 l 44 119 l 166 549 q 170 574 170 562 l 170 574 q 167 593 170 585 q 157 610 163 600 l 157 610 q 148 631 148 623 l 148 631 q 150 642 148 634 l 150 642 q 168 661 154 655 q 209 666 181 666 l 209 666 l 479 666 m 505 335 q 531 483 531 429 l 531 483 q 509 556 531 536 q 446 576 487 576 l 446 576 l 424 576 l 289 90 l 313 90 q 391 110 359 90 q 449 182 422 129 q 505 335 476 234 l 505 335"}},"familyName":"Dela","ascender":1026,"descender":-432,"underlinePosition":-100,"underlineThickness":50,"boundingBox":{"yMin":-432,"xMin":0,"yMax":1026,"xMax":1000},"resolution":1000,"original_font_information":{}});
 const RM = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const rnd = (a, b) => a + Math.random()*(b - a);
@@ -1261,7 +1366,7 @@ const HSV = `vec3 hsv2rgb(vec3 c){ vec3 p = abs(fract(c.xxx + vec3(0., 2./3., 1.
 
 /* ---------- renderer ---------- */
 const renderer = new THREE.WebGLRenderer({antialias:true, powerPreference:'high-performance'});
-const PR = Math.min(devicePixelRatio || 1, 1.5);
+const PR = MOBILE ? Math.min(devicePixelRatio || 1, 1) : Math.min(devicePixelRatio || 1, 1.5);
 renderer.setPixelRatio(PR);
 renderer.setSize(innerWidth, innerHeight);
 renderer.toneMapping = THREE.NoToneMapping;
@@ -1304,7 +1409,7 @@ const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
 const BLOOM = .15;
 const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), BLOOM, .2, 1.05);
-composer.addPass(bloom);
+if (!MOBILE) composer.addPass(bloom);   // the glow is subtle; phones skip this full-screen pass
 const fx = new ShaderPass({
   uniforms:{tDiffuse:{value:null}, uRadial:{value:0}, uCA:{value:0}, uBar:{value:0}, uVig:{value:.35}, uTime:{value:0}, uLines:{value:0}, uWhite:{value:0}},
   vertexShader:`varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix*modelViewMatrix*vec4(position, 1.); }`,
@@ -1470,13 +1575,17 @@ const stars = [];
   const pts = []; for (let k = 0; k <= 120; k++){ const t = k/120*Math.PI*2, r = .5 + .5*Math.abs(Math.cos(2.5*t)); pts.push(new THREE.Vector2(Math.cos(t)*r, Math.sin(t)*r)); }
   const flowerG = extrude(new THREE.Shape(pts), .07, .035, 3, 4);
   const centerG = new THREE.SphereGeometry(.16, 16, 12);
-  const add = (x, y, z, sc, gold) => { const f = new THREE.Group();
-    f.add(new THREE.Mesh(flowerG, gold ? M.goldPale : M.pearl));
-    const c = new THREE.Mesh(centerG, gold ? M.red : M.goldPale); c.position.z = .08; f.add(c);
-    f.position.set(x, y, z); f.scale.setScalar(sc); f.rotation.set(rnd(-.4, .4), rnd(-.4, .4), rnd(0, 6)); deco.add(f); };
+  // 54 flowers drawn as four instanced meshes instead of 108 separate ones
+  const fl = {gold:[], pearl:[]}, o3 = new THREE.Object3D(), up = new THREE.Matrix4().makeTranslation(0, 0, .08);
   [[-4.6, .9], [4.6, .9], [-3.9, -2.9], [3.9, -2.9], [-5.6, -1.2], [5.6, -1.2]].forEach(([cx, cy], ci) => {
-    for (let k = 0; k < 9; k++) add(cx + rnd(-1, 1), cy + rnd(-.9, .9), rnd(-.6, .5), rnd(.32, .62), (k + ci) % 3 !== 0);
+    for (let k = 0; k < 9; k++){
+      o3.position.set(cx + rnd(-1, 1), cy + rnd(-.9, .9), rnd(-.6, .5)); o3.scale.setScalar(rnd(.32, .62)); o3.rotation.set(rnd(-.4, .4), rnd(-.4, .4), rnd(0, 6)); o3.updateMatrix();
+      fl[(k + ci) % 3 !== 0 ? 'gold' : 'pearl'].push(o3.matrix.clone());
+    }
   });
+  const inst = (geo, mat, list, off) => { const m = new THREE.InstancedMesh(geo, mat, list.length); list.forEach((mx, i) => m.setMatrixAt(i, off ? mx.clone().multiply(off) : mx)); deco.add(m); };
+  inst(flowerG, M.goldPale, fl.gold); inst(centerG, M.red, fl.gold, up);
+  inst(flowerG, M.pearl, fl.pearl); inst(centerG, M.goldPale, fl.pearl, up);
   const cloud = new THREE.Shape(); cloud.moveTo(-1.6, 0); cloud.absarc(-1.05, .25, .55, Math.PI, 0, true); cloud.absarc(-.05, .45, .6, Math.PI, 0, true); cloud.absarc(.95, .22, .5, Math.PI, 0, true); cloud.lineTo(1.6, 0); cloud.closePath();
   const swirl = new THREE.Path(); swirl.absarc(-.05, .45, .3, 0, Math.PI*2, false); cloud.holes.push(swirl);
   const cloudG = extrude(cloud, .16, .06, 3, 12);
@@ -1516,7 +1625,7 @@ const FIVE_REST = V(0, -1.89, .9);   // glyph spans y -0.05..2.14, so this centr
 logo.add(big55);
 
 /* ---------- sparks (GPU points, glittering) ---------- */
-const MAXP = RM ? 4000 : 16000;
+const MAXP = RM ? 4000 : MOBILE ? 6000 : 16000;
 const pPos = new Float32Array(MAXP*3), pCol = new Float32Array(MAXP*3), pSize = new Float32Array(MAXP), pAlpha = new Float32Array(MAXP);
 const pVel = new Float32Array(MAXP*3), pLife = new Float32Array(MAXP), pMax = new Float32Array(MAXP), pDrag = new Float32Array(MAXP), pGrav = new Float32Array(MAXP);
 let pHead = 0;
@@ -1586,8 +1695,8 @@ function flyers(geo, mat, max, colors){
     clear(){ items.forEach((c, i) => { c.on = false; mesh.setMatrixAt(i, Z); }); mesh.instanceMatrix.needsUpdate = true; },
   };
 }
-const coins = flyers(new THREE.CylinderGeometry(.18, .18, .035, 32), M.coin, RM ? 250 : 700);
-const foil = flyers(new THREE.PlaneGeometry(.2, .11), M.foil, RM ? 300 : 1400, ['#ffd23a','#fff4c0','#e8eef8','#ff4fa8','#46e0ff','#b070ff','#ffb020']);
+const coins = flyers(new THREE.CylinderGeometry(.18, .18, .035, MOBILE ? 16 : 32), M.coin, RM ? 250 : MOBILE ? 300 : 700);
+const foil = flyers(new THREE.PlaneGeometry(.2, .11), M.foil, RM ? 300 : MOBILE ? 600 : 1400, ['#ffd23a','#fff4c0','#e8eef8','#ff4fa8','#46e0ff','#b070ff','#ffb020']);
 function coinBurst(x, y, z, n, speed){ n = Math.round(RM ? n/3 : n);
   for (let k = 0; k < n; k++){ const a = Math.random()*Math.PI*2, e = rnd(-.2, 1.2); coins.add(V(x, y, z), V(Math.cos(a)*speed*rnd(.3,1), Math.sin(e)*speed*rnd(.5,1.1) + 2, Math.sin(a)*speed*rnd(.3,1)*.5)); } }
 function foilBurst(x, y, z, n, speed){ n = Math.round(RM ? n/3 : n);
@@ -1977,7 +2086,7 @@ cv.style.display = 'none'; cv.style.opacity = '1';
 window.J3D = {ready:true, play, party, stop, get t(){ return T; }};
 } catch (err) {
   console.warn('3D jackpot unavailable, using 2D fallback', err);
-  window.J3D = {ready:false};
+  window.J3D = {ready:false, loading:false};
 }
 
 </script>
