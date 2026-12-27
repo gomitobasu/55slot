@@ -1850,7 +1850,7 @@ function resize(){
 }
 addEventListener('resize', resize); resize();
 // keep the whole logo on screen on narrow windows
-function fitZ(){ const need = 13.4; const halfFov = Math.tan(THREE.MathUtils.degToRad(20)); return Math.max(11.8, need/(2*halfFov*camera.aspect)); }
+function fitZ(){ const need = 13.4; const halfFov = Math.tan(THREE.MathUtils.degToRad(20)); return Math.max(12.6, need/(2*halfFov*camera.aspect)); }
 
 function impact(level, x = 0, y = 0, z = 0){
   shake = Math.max(shake, level*.15);
